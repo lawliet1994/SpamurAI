@@ -17,7 +17,7 @@ startup()
 
 ui.run(
     title="AI 邮箱助手",
-    host="0.0.0.0",
+    host="127.0.0.1",
     port=8080,
     storage_secret=NICEGUI_STORAGE_SECRET,
     # reload=False,
