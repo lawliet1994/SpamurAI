@@ -11,6 +11,7 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 TEMPLATE_DIR = BASE_DIR / "templates"
 CATEGORIES_PATH = DATA_DIR / "categories.json"
+CATEGORY_PROMPTS_PATH = DATA_DIR / "category_prompts.json"
 
 DATA_DIR.mkdir(exist_ok=True)
 TEMPLATE_DIR.mkdir(exist_ok=True)
@@ -99,6 +100,34 @@ def get_default_category() -> str:
     if DEFAULT_CATEGORY in categories:
         return DEFAULT_CATEGORY
     return categories[0]
+
+
+def get_category_prompts() -> dict[str, str]:
+    if not CATEGORY_PROMPTS_PATH.exists():
+        return {}
+    try:
+        data = json.loads(CATEGORY_PROMPTS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(k): str(v) for k, v in data.items()}
+        return {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_category_prompt(category: str, prompt: str):
+    prompts = get_category_prompts()
+    value = (prompt or "").strip()
+    if value:
+        prompts[category] = value
+    else:
+        prompts.pop(category, None)
+    valid_categories = set(get_categories())
+    prompts = {k: v for k, v in prompts.items() if k in valid_categories}
+    DATA_DIR.mkdir(exist_ok=True)
+    CATEGORY_PROMPTS_PATH.write_text(
+        json.dumps(prompts, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 
 CATEGORIES = get_categories()

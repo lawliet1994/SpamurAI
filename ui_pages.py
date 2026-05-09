@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request
 from nicegui import ui
 
-from config import get_categories, save_categories
+from config import get_categories, save_categories, get_category_prompts, save_category_prompt
 from database import (
     list_emails,
     list_filtered_emails,
@@ -1353,3 +1353,39 @@ def templates_page():
             ui.button("保存模板", on_click=save)
 
         load()
+
+        ui.separator().classes("my-4")
+
+        ui.label("分类识别提示词").classes("text-lg gold-title")
+        ui.label(
+            '为每个分类写一段提示词，告诉 AI 什么邮件应该归入该分类。'
+            '例如：「来自 lichengqun@outlook.com 的邮件归入此分类」「包含"例会"关键词的邮件归入会议邀约」'
+        ).classes("text-sm text-gray-500 mb-2")
+
+        all_prompts = get_category_prompts()
+
+        prompt_selected = ui.select(
+            categories,
+            value=categories[0],
+            label="分类",
+        ).classes("w-80")
+
+        prompt_editor = ui.textarea(
+            label="分类提示词",
+            placeholder="描述 AI 如何识别这类邮件，比如发件人规则、关键词、邮件特征等",
+        ).classes("w-full").props("rows=6 outlined")
+
+        def load_prompt():
+            prompt_editor.value = all_prompts.get(prompt_selected.value, "")
+
+        def save_prompt():
+            save_category_prompt(prompt_selected.value, prompt_editor.value or "")
+            all_prompts[prompt_selected.value] = prompt_editor.value or ""
+            ui.notify(f"「{prompt_selected.value}」提示词已保存，后续 AI 分析会参考")
+
+        prompt_selected.on_value_change(lambda _: load_prompt())
+
+        with ui.row():
+            ui.button("保存提示词", on_click=save_prompt)
+
+        load_prompt()

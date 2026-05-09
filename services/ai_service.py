@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
-from config import DEFAULT_CATEGORY, OLLAMA_URL, OLLAMA_MODEL, get_categories
+from config import DEFAULT_CATEGORY, OLLAMA_URL, OLLAMA_MODEL, get_categories, get_category_prompts
 
 
 LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
@@ -125,6 +125,16 @@ def build_email_analysis_prompt(subject: str, body: str, now: datetime | None = 
     categories = get_categories()
     category_options = "、".join(categories)
     cleaned_body = clean_email_body_for_analysis(body)
+    category_prompts = get_category_prompts()
+    prompts_section = ""
+    if category_prompts:
+        hints = []
+        for cat in categories:
+            hint = category_prompts.get(cat, "").strip()
+            if hint:
+                hints.append(f"- {cat}：{hint}")
+        if hints:
+            prompts_section = "各分类识别提示（优先参考这些规则）：\n" + "\n".join(hints) + "\n"
 
     return f"""
 你是一个企业邮箱秘书。请分析下面邮件，输出严格 JSON，不要解释。
@@ -133,9 +143,9 @@ def build_email_analysis_prompt(subject: str, body: str, now: datetime | None = 
 当前星期：{current_weekday}
 当前时区：{timezone_name}
 
-如果邮件中出现“今天、明天、后天、本周五、周五、下周一”等相对日期或星期表达，必须基于当前日期解析。
-例如当前星期日时，“周五”通常指接下来最近的星期五，而不是过去的星期五。
-如果邮件没有明确写“昨天、上周、已结束、过去”等过去语义，不得输出早于当前日期的 meeting_time。
+如果邮件中出现"今天、明天、后天、本周五、周五、下周一"等相对日期或星期表达，必须基于当前日期解析。
+例如当前星期日时，"周五"通常指接下来最近的星期五，而不是过去的星期五。
+如果邮件没有明确写"昨天、上周、已结束、过去"等过去语义，不得输出早于当前日期的 meeting_time。
 
 未来最近星期映射：
 {weekday_mapping}
@@ -143,8 +153,9 @@ def build_email_analysis_prompt(subject: str, body: str, now: datetime | None = 
 分类只能从以下选择：
 {category_options}
 
+{prompts_section}
 风险识别要求：
-如果邮件疑似钓鱼邮件、诈骗或账号安全风险，必须提高优先级，并尽量归类为“风险警示”（如果该分类在可选分类中）。
+如果邮件疑似钓鱼邮件、诈骗或账号安全风险，必须提高优先级，并尽量归类为"风险警示"（如果该分类在可选分类中）。
 重点识别：可疑链接或短链接、诱导重新登录、索要密码/验证码/银行卡信息、冒充领导/同事/供应商、异常付款或转账要求、制造紧急威胁或限时压力、可疑附件或宏文件、发件人与显示身份不一致。
 这类邮件的 summary 要明确说明可疑点，suggested_action 要建议不要点击链接或附件，并通过官方渠道核验。
 
