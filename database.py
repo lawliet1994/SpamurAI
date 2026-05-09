@@ -274,6 +274,16 @@ def update_email_status(email_id: int, is_read=None, is_deleted=None):
     conn.close()
 
 
+def update_email_meeting(email_id: int, meeting_time: str, meeting_location: str):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE emails SET meeting_time = ?, meeting_location = ? WHERE id = ?",
+        (meeting_time, meeting_location, email_id),
+    )
+    conn.commit()
+    conn.close()
+
+
 def insert_email_attachments(email_uid: str, attachments: list[dict]):
     if not attachments:
         return

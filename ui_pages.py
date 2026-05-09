@@ -17,6 +17,7 @@ from database import (
     get_email,
     update_email_status,
     update_email_analysis,
+    update_email_meeting,
 )
 from services.mail_client import sync_emails
 from services.smtp_client import send_reply
@@ -783,44 +784,69 @@ async def home_page():
                 )
                 upcoming, past = _split_meetings(sorted_meetings)
 
+                home_edit_row = {"value": None}
+
+                def open_home_meeting_edit(row):
+                    home_edit_row["value"] = row
+                    home_edit_time.value = row.get("meeting_time") or ""
+                    home_edit_location.value = row.get("meeting_location") or ""
+                    home_edit_dialog.open()
+
+                async def save_home_meeting_edit():
+                    row = home_edit_row["value"]
+                    if not row:
+                        return
+                    await asyncio.to_thread(
+                        update_email_meeting,
+                        row["id"],
+                        home_edit_time.value or "",
+                        home_edit_location.value or "",
+                    )
+                    home_edit_dialog.close()
+                    ui.notify("会议信息已更新")
+                    ui.navigate.reload()
+
+                with ui.dialog() as home_edit_dialog, ui.card().classes("panel w-[420px] p-4"):
+                    ui.label("编辑会议信息").classes("text-lg gold-title mb-3")
+                    home_edit_time = ui.input(
+                        "会议时间", placeholder="ISO 格式或自然语言"
+                    ).props("outlined").classes("w-full")
+                    home_edit_location = ui.input(
+                        "会议地点", placeholder="会议室、链接等"
+                    ).props("outlined").classes("w-full")
+                    with ui.row().classes("justify-end w-full mt-3"):
+                        ui.button("取消", on_click=home_edit_dialog.close).props("flat")
+                        ui.button("保存", on_click=save_home_meeting_edit)
+
+                def _home_timeline_item(row):
+                    time_label = format_meeting_relative(row.get("meeting_time") or "")
+                    with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
+                        with ui.column().classes("min-w-0 flex-1 gap-0"):
+                            with ui.row().classes("items-center gap-1"):
+                                if time_label:
+                                    ui.label(time_label).classes("timeline-time")
+                                ui.button(icon="edit", on_click=lambda r=row: open_home_meeting_edit(r)).props("flat dense size=xs")
+                            ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
+                            if row.get("meeting_location"):
+                                ui.label(row["meeting_location"]).classes("timeline-location truncate")
+
                 if upcoming:
                     with ui.column().classes("meeting-timeline w-full"):
                         for row in upcoming:
-                            time_label = format_meeting_relative(row.get("meeting_time") or "")
-                            with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
-                                with ui.column().classes("min-w-0 flex-1 gap-0"):
-                                    if time_label:
-                                        ui.label(time_label).classes("timeline-time")
-                                    ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
-                                    if row.get("meeting_location"):
-                                        ui.label(row["meeting_location"]).classes("timeline-location truncate")
+                            _home_timeline_item(row)
 
                 if past:
                     if not upcoming:
                         with ui.column().classes("meeting-timeline w-full"):
                             for row in past:
-                                time_label = format_meeting_relative(row.get("meeting_time") or "")
-                                with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
-                                    with ui.column().classes("min-w-0 flex-1 gap-0"):
-                                        if time_label:
-                                            ui.label(time_label).classes("timeline-time")
-                                        ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
-                                        if row.get("meeting_location"):
-                                            ui.label(row["meeting_location"]).classes("timeline-location truncate")
+                                _home_timeline_item(row)
                     else:
                         past_container = ui.column()
                         past_container.set_visibility(False)
                         with past_container:
                             with ui.column().classes("meeting-timeline w-full mt-3"):
                                 for row in past:
-                                    time_label = format_meeting_relative(row.get("meeting_time") or "")
-                                    with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
-                                        with ui.column().classes("min-w-0 flex-1 gap-0"):
-                                            if time_label:
-                                                ui.label(time_label).classes("timeline-time")
-                                            ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
-                                            if row.get("meeting_location"):
-                                                ui.label(row["meeting_location"]).classes("timeline-location truncate")
+                                    _home_timeline_item(row)
 
                         def toggle_past():
                             show = not past_container.visible
@@ -1172,6 +1198,43 @@ def index_page(request: Request):
                     if row["suggested_action"]:
                         ui.label(f"建议：{row['suggested_action']}").classes("text-sm text-amber-900")
 
+    edit_meeting_row = {"value": None}
+
+    def open_meeting_edit(row):
+        edit_meeting_row["value"] = row
+        edit_meeting_time.value = row.get("meeting_time") or ""
+        edit_meeting_location.value = row.get("meeting_location") or ""
+        edit_meeting_dialog.open()
+
+    async def save_meeting_edit():
+        row = edit_meeting_row["value"]
+        if not row:
+            return
+        await asyncio.to_thread(
+            update_email_meeting,
+            row["id"],
+            edit_meeting_time.value or "",
+            edit_meeting_location.value or "",
+        )
+        row["meeting_time"] = edit_meeting_time.value
+        row["meeting_location"] = edit_meeting_location.value
+        edit_meeting_dialog.close()
+        ui.notify("会议信息已更新")
+        render_meetings()
+        render_email_list()
+
+    with ui.dialog() as edit_meeting_dialog, ui.card().classes("panel w-[420px] p-4"):
+        ui.label("编辑会议信息").classes("text-lg gold-title mb-3")
+        edit_meeting_time = ui.input(
+            "会议时间", placeholder="ISO 格式或自然语言"
+        ).props("outlined").classes("w-full")
+        edit_meeting_location = ui.input(
+            "会议地点", placeholder="会议室、链接等"
+        ).props("outlined").classes("w-full")
+        with ui.row().classes("justify-end w-full mt-3"):
+            ui.button("取消", on_click=edit_meeting_dialog.close).props("flat")
+            ui.button("保存", on_click=save_meeting_edit)
+
     def render_meetings():
         meeting_area.clear()
         rows = list_meeting_emails()
@@ -1191,8 +1254,10 @@ def index_page(request: Request):
                 time_label = format_meeting_relative(row.get("meeting_time") or "")
                 with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
                     with ui.column().classes("min-w-0 flex-1 gap-0"):
-                        if time_label:
-                            ui.label(time_label).classes("timeline-time")
+                        with ui.row().classes("items-center gap-1"):
+                            if time_label:
+                                ui.label(time_label).classes("timeline-time")
+                            ui.button(icon="edit", on_click=lambda r=row: open_meeting_edit(r)).props("flat dense size=xs")
                         ui.label(row["subject"] or "会议").classes("timeline-subject truncate cursor-pointer").on("click", lambda r=row: open_reply(r), args=[])
                         if row.get("meeting_location"):
                             ui.label(row["meeting_location"]).classes("timeline-location truncate")
