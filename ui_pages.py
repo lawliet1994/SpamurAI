@@ -344,6 +344,11 @@ def apply_style():
         color: var(--ma-text) !important;
     }
 
+    :root[data-theme="dark"] .q-btn.q-btn--flat .q-btn__content,
+    :root[data-theme="dark"] .q-btn.q-btn--flat .block {
+        color: var(--ma-text) !important;
+    }
+
     :root[data-theme="dark"] .q-btn.q-btn--flat .q-icon {
         color: var(--ma-gold) !important;
     }
@@ -357,6 +362,77 @@ def apply_style():
 
     :root[data-theme="dark"] .q-item {
         color: var(--ma-text);
+    }
+
+    @keyframes skeleton-pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.4; }
+    }
+    .skeleton {
+        animation: skeleton-pulse 1.5s ease-in-out infinite;
+        background: var(--ma-line);
+        border-radius: 8px;
+    }
+
+    body, body * {
+        transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+    }
+
+    .meeting-timeline {
+        position: relative;
+        padding-left: 22px;
+    }
+    .meeting-timeline::before {
+        content: "";
+        position: absolute;
+        left: 7px;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        background: var(--ma-line);
+        border-radius: 1px;
+    }
+    .timeline-item {
+        position: relative;
+        padding: 6px 0;
+    }
+    .timeline-item::before {
+        content: "";
+        position: absolute;
+        left: -16px;
+        top: 10px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ma-gold);
+        border: 2px solid var(--ma-paper);
+        box-shadow: 0 0 0 2px var(--ma-gold);
+    }
+    .timeline-time {
+        font-size: 0.8rem;
+        color: var(--ma-gold-deep);
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .timeline-subject {
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--ma-text);
+        cursor: pointer;
+    }
+    .timeline-subject:hover {
+        color: var(--ma-gold-deep);
+    }
+    .timeline-location {
+        font-size: 0.75rem;
+        color: var(--ma-text-muted);
+    }
+
+    :root[data-theme="dark"] .timeline-time {
+        color: var(--ma-gold);
+    }
+    :root[data-theme="dark"] .timeline-subject:hover {
+        color: var(--ma-gold);
     }
     </style>
     """)
@@ -390,10 +466,12 @@ def render_header(active: str, on_sync=None):
                 "flat" if active != "templates" else "unelevated"
             )
         with ui.row().classes("w-44 shrink-0 justify-end items-center gap-1 no-wrap"):
+            sync_btn = None
             if on_sync:
-                ui.button("同步并分析", on_click=on_sync)
+                sync_btn = ui.button("同步并分析", on_click=on_sync)
             with ui.button(icon="dark_mode", on_click=toggle_theme).props("flat dense round"):
                 ui.tooltip("切换暗黑模式")
+        return sync_btn
 
 
 DASHBOARD_FILTERS = {
@@ -450,6 +528,86 @@ def format_email_time(value: str | None) -> str:
         received_at = received_at.replace(tzinfo=LOCAL_TIMEZONE)
 
     return received_at.astimezone(LOCAL_TIMEZONE).strftime("%Y-%m-%d %H:%M")
+
+
+def _parse_meeting_dt(meeting_time: str):
+    """Try to parse meeting_time to datetime, return None if unparseable."""
+    if not meeting_time:
+        return None
+
+    from datetime import datetime
+
+    dt = None
+    raw = meeting_time.strip()
+
+    for fmt in [
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y/%m/%d %H:%M",
+        "%Y-%m-%d",
+    ]:
+        try:
+            dt = datetime.strptime(raw, fmt)
+            break
+        except (ValueError, TypeError):
+            continue
+
+    if dt is not None and dt.tzinfo is None:
+        dt = dt.replace(tzinfo=LOCAL_TIMEZONE)
+
+    return dt
+
+
+def _split_meetings(rows):
+    """Split meeting rows into upcoming and past based on parsed time."""
+    from datetime import datetime
+
+    now = datetime.now(LOCAL_TIMEZONE)
+    upcoming = []
+    past = []
+    for row in rows:
+        dt = _parse_meeting_dt(row.get("meeting_time") or "")
+        if dt is None or dt >= now:
+            upcoming.append(row)
+        else:
+            past.append(row)
+    return upcoming, past
+
+
+def format_meeting_relative(meeting_time: str) -> str:
+    """Parse meeting_time and return '14:30 · 2小时后' style label."""
+    dt = _parse_meeting_dt(meeting_time)
+    if dt is None:
+        return meeting_time.strip() if meeting_time else ""
+
+    from datetime import datetime
+
+    now = datetime.now(LOCAL_TIMEZONE)
+    delta = dt - now
+    time_str = dt.strftime("%H:%M")
+
+    if delta.total_seconds() < 0:
+        hours_ago = abs(delta.total_seconds()) / 3600
+        if hours_ago < 0.5:
+            return f"{time_str} · 正在进行"
+        elif hours_ago < 24:
+            return f"{time_str} · {int(hours_ago)}小时前"
+        else:
+            return f"{time_str} · {int(hours_ago / 24)}天前"
+    else:
+        hours_left = delta.total_seconds() / 3600
+        if hours_left < 1:
+            return f"{time_str} · {int(delta.total_seconds() // 60)}分钟后"
+        elif hours_left < 24:
+            return f"{time_str} · {int(hours_left)}小时后"
+        else:
+            days_left = hours_left / 24
+            if days_left < 2:
+                return f"{time_str} · 明天"
+            else:
+                return f"{time_str} · {int(days_left)}天后"
 
 
 def email_meta_text(row: dict) -> str:
@@ -527,18 +685,23 @@ async def run_home_background_sync(sync_status):
 async def home_page():
     apply_style()
 
+    sync_btn_holder = [None]
+
     async def do_sync():
-        ui.notify("开始同步并补齐今日 AI 分析")
+        if sync_btn_holder[0]:
+            sync_btn_holder[0].props(add="loading")
         try:
             count, analyzed = await asyncio.to_thread(sync_and_analyze_today, limit=20)
         except Exception as exc:
             ui.notify(f"同步或分析失败：{exc}", type="negative")
+            if sync_btn_holder[0]:
+                sync_btn_holder[0].props(remove="loading")
             return
 
         ui.notify(f"同步完成：新增 {count} 封，补分析 {analyzed} 封")
         ui.navigate.reload()
 
-    render_header("home", do_sync)
+    sync_btn_holder[0] = render_header("home", do_sync)
     sync_status = ui.label("已触发后台同步和分析...").classes("px-5 py-2 text-sm text-gray-600")
     asyncio.create_task(run_home_background_sync(sync_status))
 
@@ -612,14 +775,63 @@ async def home_page():
                     render_category_badge(f"{category} {count}")
 
         with ui.column().classes("w-[380px] h-full p-4 overflow-auto"):
-            ui.label("今日会议时间线").classes("text-xl gold-title")
+            ui.label("今日会议时间线").classes("text-xl gold-title mb-3")
             if meeting_timeline_rows:
-                for row in meeting_timeline_rows:
-                    with ui.card().classes("panel w-full p-3 mb-2"):
-                        ui.label(row["subject"] or "会议").classes("font-bold")
-                        ui.label(f"时间：{row['meeting_time']}").classes("text-sm")
-                        if row.get("meeting_location"):
-                            ui.label(f"地点：{row['meeting_location']}").classes("text-sm")
+                sorted_meetings = sorted(
+                    meeting_timeline_rows,
+                    key=lambda r: r.get("meeting_time") or "",
+                )
+                upcoming, past = _split_meetings(sorted_meetings)
+
+                if upcoming:
+                    with ui.column().classes("meeting-timeline w-full"):
+                        for row in upcoming:
+                            time_label = format_meeting_relative(row.get("meeting_time") or "")
+                            with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
+                                with ui.column().classes("min-w-0 flex-1 gap-0"):
+                                    if time_label:
+                                        ui.label(time_label).classes("timeline-time")
+                                    ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
+                                    if row.get("meeting_location"):
+                                        ui.label(row["meeting_location"]).classes("timeline-location truncate")
+
+                if past:
+                    if not upcoming:
+                        with ui.column().classes("meeting-timeline w-full"):
+                            for row in past:
+                                time_label = format_meeting_relative(row.get("meeting_time") or "")
+                                with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
+                                    with ui.column().classes("min-w-0 flex-1 gap-0"):
+                                        if time_label:
+                                            ui.label(time_label).classes("timeline-time")
+                                        ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
+                                        if row.get("meeting_location"):
+                                            ui.label(row["meeting_location"]).classes("timeline-location truncate")
+                    else:
+                        past_container = ui.column()
+                        past_container.set_visibility(False)
+                        with past_container:
+                            with ui.column().classes("meeting-timeline w-full mt-3"):
+                                for row in past:
+                                    time_label = format_meeting_relative(row.get("meeting_time") or "")
+                                    with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
+                                        with ui.column().classes("min-w-0 flex-1 gap-0"):
+                                            if time_label:
+                                                ui.label(time_label).classes("timeline-time")
+                                            ui.label(row["subject"] or "会议").classes("timeline-subject truncate")
+                                            if row.get("meeting_location"):
+                                                ui.label(row["meeting_location"]).classes("timeline-location truncate")
+
+                        def toggle_past():
+                            show = not past_container.visible
+                            past_container.set_visibility(show)
+                            past_btn.set_text(
+                                f"{len(past)} 场已结束 {'▲' if show else '▼'}"
+                            )
+
+                        past_btn = ui.button(
+                            f"{len(past)} 场已结束 ▼", on_click=toggle_past
+                        ).props("flat dense size=sm").classes("mt-1")
             else:
                 ui.label("今天暂无会议邀约。").classes("text-sm text-gray-500")
 
@@ -650,60 +862,87 @@ def index_page(request: Request):
     selected_email = {"value": None}
     selected_template_category = {"value": None}
 
+    sync_btn_holder = [None]
+
     async def do_sync():
+        if sync_btn_holder[0]:
+            sync_btn_holder[0].props(add="loading")
         ui.notify("开始同步并补齐今日 AI 分析")
         try:
             count, analyzed = await asyncio.to_thread(sync_and_analyze_today, limit=20)
         except Exception as exc:
             ui.notify(f"同步或分析失败：{exc}", type="negative")
+            if sync_btn_holder[0]:
+                sync_btn_holder[0].props(remove="loading")
             return
 
         ui.notify(f"同步完成：新增 {count} 封，补分析 {analyzed} 封")
+        if sync_btn_holder[0]:
+            sync_btn_holder[0].props(remove="loading")
         render_email_list()
         render_meetings()
 
-    render_header("mail", do_sync)
+    sync_btn_holder[0] = render_header("mail", do_sync)
 
     with ui.row().classes("w-full h-[calc(100vh-4rem)] no-wrap"):
-        with ui.column().classes("side w-64 h-full p-4 gap-1") as side_area:
+        with ui.column().classes("side w-64 h-full overflow-auto p-4 gap-1") as side_area:
+            _nav_rows = {}
+            _nav_badges = {}
+
             def choose_category(cat):
                 selected_category["value"] = cat
                 selected_scope["value"] = None
                 selected_filter["value"] = None
-                render_sidebar()
+                update_sidebar_state()
                 render_email_list()
 
-            def render_category_nav_button(label, category, icon, unread_count=0):
-                is_active = (
-                    selected_scope["value"] is None
-                    and selected_filter["value"] is None
-                    and selected_category["value"] == category
-                )
-                active_class = "category-nav-item-active" if is_active else ""
+            def make_nav_button(label, category, icon):
                 with ui.row().classes(
-                    f"category-nav-item {active_class} items-center justify-between no-wrap"
-                ).on("click", lambda c=category: choose_category(c), args=[]):
+                    "category-nav-item items-center justify-between no-wrap"
+                ).on("click", lambda c=category: choose_category(c), args=[]) as row:
                     with ui.row().classes("items-center gap-2 min-w-0 no-wrap"):
                         ui.icon(icon).classes("category-nav-icon shrink-0")
                         ui.label(label).classes("category-nav-label truncate")
-                    if unread_count:
-                        ui.badge(str(unread_count), color="white").classes("unread-count-badge shrink-0")
+                    badge = ui.badge("0", color="white").classes("unread-count-badge shrink-0")
+                    badge.set_visibility(False)
+                _nav_rows[category] = row
+                _nav_badges[category] = badge
 
-            def render_sidebar():
-                total_unread, category_unread = unread_counts_by_category(list_emails())
+            def build_sidebar():
                 side_area.clear()
+                _nav_rows.clear()
+                _nav_badges.clear()
                 with side_area:
                     ui.label("邮件分类").classes("side-title text-base px-2 mb-0")
                     ui.label("按 AI 分类快速筛选").classes("side-caption text-xs px-2 mb-3")
-                    render_category_nav_button("全部邮件", None, "inbox", total_unread)
+                    make_nav_button("全部邮件", None, "inbox")
                     ui.separator().classes("my-3")
-
                     for cat in categories:
-                        render_category_nav_button(cat, cat, "label", category_unread.get(cat, 0))
+                        make_nav_button(cat, cat, "label")
 
-                    ui.space()
+            def update_sidebar_state():
+                total_unread, category_unread = unread_counts_by_category(list_emails())
+                for cat, row in _nav_rows.items():
+                    badge = _nav_badges.get(cat)
+                    if badge:
+                        count = total_unread if cat is None else category_unread.get(cat, 0)
+                        if count > 0:
+                            badge.set_text(str(count))
+                            badge.set_visibility(True)
+                        else:
+                            badge.set_visibility(False)
+                    is_active = (
+                        selected_scope["value"] is None
+                        and selected_filter["value"] is None
+                        and selected_category["value"] == cat
+                    )
+                    if is_active:
+                        row.classes(add="category-nav-item-active")
+                    else:
+                        row.classes(remove="category-nav-item-active")
 
-            render_sidebar()
+            build_sidebar()
+            update_sidebar_state()
 
         with ui.column().classes("flex-1 h-full p-4 overflow-auto"):
             page_title = ui.label("全部邮件").classes("text-xl gold-title mb-2")
@@ -819,7 +1058,7 @@ def index_page(request: Request):
         if not row.get("is_read"):
             update_email_status(row["id"], is_read=1)
             row = get_email(row["id"]) or row
-            render_sidebar()
+            update_sidebar_state()
             render_email_list()
 
         reply_panel.visible = True
@@ -850,16 +1089,20 @@ def index_page(request: Request):
 
     def toggle_read(row):
         update_email_status(row["id"], is_read=0 if row.get("is_read") else 1)
-        render_sidebar()
+        update_sidebar_state()
         render_email_list()
 
     def delete_mail(row):
         update_email_status(row["id"], is_deleted=1)
+        update_sidebar_state()
         render_email_list()
         render_meetings()
 
+    analyzing_ids = set()
+
     async def analyze_mail(row):
-        ui.notify("开始 AI 分析")
+        analyzing_ids.add(row["id"])
+        render_email_list()
         try:
             analysis = await asyncio.to_thread(
                 analyze_email,
@@ -868,9 +1111,12 @@ def index_page(request: Request):
             )
             await asyncio.to_thread(update_email_analysis, row["id"], analysis)
         except Exception as exc:
+            analyzing_ids.discard(row["id"])
             ui.notify(f"AI 分析失败：{exc}", type="negative")
+            render_email_list()
             return
 
+        analyzing_ids.discard(row["id"])
         selected_email["value"] = get_email(row["id"])
         ui.notify("AI 分析完成")
         render_email_list()
@@ -907,7 +1153,7 @@ def index_page(request: Request):
                         with ui.row().classes("items-center gap-1 no-wrap shrink-0"):
                             render_category_badge(row.get("category"))
                             render_priority_badge(row.get("priority"))
-                            with stop_card_click(ui.button(icon="auto_awesome", on_click=lambda r=row: analyze_mail(r)).props("flat dense round").classes("ai-analysis-button")):
+                            with stop_card_click(ui.button(icon="auto_awesome", on_click=lambda r=row: analyze_mail(r)).props("flat dense round" + (" loading" if row["id"] in analyzing_ids else "")).classes("ai-analysis-button")):
                                 ui.tooltip("AI 分析")
                             with stop_card_click(ui.button(icon="reply", on_click=lambda r=row: open_reply(r)).props("flat dense round")):
                                 ui.tooltip("回复")
@@ -929,18 +1175,58 @@ def index_page(request: Request):
     def render_meetings():
         meeting_area.clear()
         rows = list_meeting_emails()
+        sorted_rows = sorted(
+            [r for r in rows if r.get("meeting_time")],
+            key=lambda r: r.get("meeting_time") or "",
+        )
 
         with meeting_area:
-            for row in rows:
-                if not row.get("meeting_time"):
-                    continue
+            if not sorted_rows:
+                ui.label("暂无会议日程").classes("text-sm text-gray-500")
+                return
 
-                with ui.card().classes("panel w-full p-3 mb-2"):
-                    render_clickable_label(row["subject"] or "会议", "font-bold", row, open_reply)
-                    render_clickable_label(f"时间：{row['meeting_time']}", "text-sm", row, open_reply)
-                    if row.get("meeting_location"):
-                        render_clickable_label(f"地点：{row['meeting_location']}", "text-sm", row, open_reply)
-                    ui.button("生成回复", on_click=lambda r=row: open_reply(r)).classes("mt-2")
+            upcoming, past = _split_meetings(sorted_rows)
+
+            def _render_meeting(row):
+                time_label = format_meeting_relative(row.get("meeting_time") or "")
+                with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
+                    with ui.column().classes("min-w-0 flex-1 gap-0"):
+                        if time_label:
+                            ui.label(time_label).classes("timeline-time")
+                        ui.label(row["subject"] or "会议").classes("timeline-subject truncate cursor-pointer").on("click", lambda r=row: open_reply(r), args=[])
+                        if row.get("meeting_location"):
+                            ui.label(row["meeting_location"]).classes("timeline-location truncate")
+                        with ui.row().classes("gap-1 mt-1"):
+                            ui.button("回复", on_click=lambda r=row: open_reply(r)).props("flat dense size=sm")
+
+            if upcoming:
+                with ui.column().classes("meeting-timeline w-full"):
+                    for row in upcoming:
+                        _render_meeting(row)
+
+            if past:
+                if not upcoming:
+                    with ui.column().classes("meeting-timeline w-full"):
+                        for row in past:
+                            _render_meeting(row)
+                else:
+                    past_container = ui.column()
+                    past_container.set_visibility(False)
+                    with past_container:
+                        with ui.column().classes("meeting-timeline w-full mt-3"):
+                            for row in past:
+                                _render_meeting(row)
+
+                    def toggle_past():
+                        show = not past_container.visible
+                        past_container.set_visibility(show)
+                        past_btn.set_text(
+                            f"{len(past)} 场已结束 {'▲' if show else '▼'}"
+                        )
+
+                    past_btn = ui.button(
+                        f"{len(past)} 场已结束 ▼", on_click=toggle_past
+                    ).props("flat dense size=sm")
 
     render_email_list()
     render_meetings()
