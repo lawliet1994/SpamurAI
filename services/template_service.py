@@ -1,6 +1,12 @@
+"""
+回复模板服务模块
+管理各邮件分类的 Markdown 回复模板，支持模板的创建、读取、保存和变量渲染。
+"""
+
 from config import TEMPLATE_DIR, get_categories
 
 
+# 各分类的默认回复模板
 DEFAULT_TEMPLATES = {
     "今日要务": """您好，
 
@@ -77,6 +83,7 @@ DEFAULT_TEMPLATES = {
 
 
 def init_templates():
+    """初始化模板文件：为每个分类创建默认模板（仅当文件不存在时）。"""
     for category in get_categories():
         path = TEMPLATE_DIR / f"{category}.md"
         if not path.exists():
@@ -84,6 +91,7 @@ def init_templates():
 
 
 def get_template(category: str) -> str:
+    """获取指定分类的回复模板内容。"""
     path = TEMPLATE_DIR / f"{category}.md"
     if not path.exists():
         return DEFAULT_TEMPLATES.get(category, "")
@@ -91,6 +99,7 @@ def get_template(category: str) -> str:
 
 
 def save_template(category: str, content: str):
+    """保存指定分类的回复模板到 Markdown 文件。"""
     if category not in get_categories():
         raise ValueError("非法分类")
 
@@ -99,6 +108,7 @@ def save_template(category: str, content: str):
 
 
 def render_template(template: str, email_data: dict) -> str:
+    """渲染模板：将模板中的变量占位符替换为实际邮件数据。"""
     return (
         template
         .replace("{{subject}}", email_data.get("subject", "") or "")

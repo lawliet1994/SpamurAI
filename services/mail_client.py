@@ -1,3 +1,8 @@
+"""
+POP3 邮件同步模块
+负责从邮件服务器拉取邮件、解析邮件内容（正文 + 附件）、调用 AI 分析并存入数据库。
+"""
+
 import contextlib
 import email
 import poplib
@@ -11,9 +16,11 @@ from services.ai_service import analyze_email
 from database import email_exists, insert_email, insert_email_attachments
 
 
+# 附件文本提取限制（避免超大附件导致 AI 分析的提示词过长）
 MAX_ATTACHMENT_TEXT_CHARS = 6000
 MAX_TOTAL_ATTACHMENT_TEXT_CHARS = 12000
 ATTACHMENT_DIR = DATA_DIR / "attachments"
+# 可直接读取文本内容的附件 MIME 类型
 READABLE_ATTACHMENT_TYPES = {
     "application/json",
     "application/xml",
@@ -24,6 +31,8 @@ READABLE_ATTACHMENT_TYPES = {
 
 
 class _HTMLTextExtractor(HTMLParser):
+    """从 HTML 中提取纯文本内容。"""
+
     def __init__(self):
         super().__init__()
         self.parts = []
@@ -38,6 +47,7 @@ class _HTMLTextExtractor(HTMLParser):
 
 
 def decode_text(value):
+    """解码邮件头中的编码文本（如 =?UTF-8?B?...?=）。"""
     if not value:
         return ""
 
@@ -54,15 +64,18 @@ def decode_text(value):
 
 
 def _attachment_filename(part):
+    """获取附件文件名。"""
     return decode_text(part.get_filename()) or "未命名附件"
 
 
 def _is_attachment_part(part):
+    """判断邮件部件是否为附件。"""
     content_disposition = str(part.get("Content-Disposition", ""))
     return "attachment" in content_disposition or bool(part.get_filename())
 
 
 def _safe_filename(filename: str) -> str:
+    """生成安全的文件名，移除非法字符和路径。"""
     name = Path(filename).name.strip() or "未命名附件"
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
     name = name.rstrip(" .")
@@ -70,6 +83,7 @@ def _safe_filename(filename: str) -> str:
 
 
 def _decode_part_payload(part):
+    """解码邮件部件的载荷为字符串。"""
     payload = part.get_payload(decode=True)
     if not payload:
         return ""
@@ -77,12 +91,14 @@ def _decode_part_payload(part):
 
 
 def _html_to_text(value: str) -> str:
+    """将 HTML 内容转换为纯文本。"""
     parser = _HTMLTextExtractor()
     parser.feed(value)
     return parser.text()
 
 
 def extract_attachment_texts(msg):
+    """从邮件中提取所有可读附件的文本内容（用于 AI 分析）。"""
     attachments = []
     total_chars = 0
 
@@ -92,6 +108,7 @@ def extract_attachment_texts(msg):
             continue
 
         content_type = part.get_content_type()
+        # HTML 附件先转纯文本
         if content_type == "text/html":
             text = _html_to_text(_decode_part_payload(part))
         elif content_type.startswith("text/") or content_type in READABLE_ATTACHMENT_TYPES:
@@ -103,6 +120,7 @@ def extract_attachment_texts(msg):
         if not text:
             continue
 
+        # 控制总字符数，避免超出 AI 上下文
         remaining_chars = MAX_TOTAL_ATTACHMENT_TEXT_CHARS - total_chars
         if remaining_chars <= 0:
             break
@@ -115,6 +133,7 @@ def extract_attachment_texts(msg):
 
 
 def save_original_attachments(uid: str, msg):
+    """保存邮件原始附件到本地文件系统（用于下载）。"""
     attachments = []
     target_dir = ATTACHMENT_DIR / _safe_filename(uid)
     used_names = set()
@@ -128,6 +147,7 @@ def save_original_attachments(uid: str, msg):
             continue
 
         filename = _safe_filename(_attachment_filename(part))
+        # 处理同名文件
         stem = Path(filename).stem or "attachment"
         suffix = Path(filename).suffix
         candidate = filename
@@ -151,6 +171,7 @@ def save_original_attachments(uid: str, msg):
 
 
 def extract_body(msg):
+    """从邮件中提取正文（优先 text/plain，不支持 multipart 时回退到整体载荷）。"""
     if msg.is_multipart():
         for part in msg.walk():
             content_type = part.get_content_type()
@@ -172,6 +193,7 @@ def extract_body(msg):
 
 
 def combine_body_and_attachments(body, attachment_texts):
+    """将邮件正文和附件文本合并为一段完整内容（供 AI 分析使用）。"""
     if not attachment_texts:
         return body
 
@@ -180,6 +202,7 @@ def combine_body_and_attachments(body, attachment_texts):
 
 
 def _parse_email_record(uid, raw):
+    """解析原始邮件数据，提取 uid、发件人、主题、正文和附件。"""
     msg = email.message_from_bytes(raw)
     body = extract_body(msg)
     attachment_texts = extract_attachment_texts(msg)
@@ -196,26 +219,31 @@ def _parse_email_record(uid, raw):
 
 
 def sync_emails(limit=20):
+    """同步邮件：从 POP3 服务器拉取最近 limit 封新邮件，AI 分析后存入数据库。"""
     records = []
     mail = poplib.POP3(POP3_HOST)
     try:
+        # POP3 登录
         try:
             mail.user(POP3_USER)
             mail.pass_(POP3_PASS)
         except poplib.error_proto as exc:
             raise RuntimeError(f"POP3 login failed: {exc}") from exc
 
+        # 获取邮件 UID 列表
         try:
             _, uid_lines, _ = mail.uidl()
         except poplib.error_proto as exc:
             raise RuntimeError(f"POP3 uidl failed: {exc}") from exc
 
+        # 只处理最近 limit 封邮件
         for line in uid_lines[-limit:]:
             parts = line.decode("utf-8", errors="ignore").split(maxsplit=1)
             if len(parts) != 2:
                 continue
 
             message_number, uid = parts
+            # 跳过已存在的邮件
             if email_exists(uid):
                 continue
 
@@ -232,6 +260,7 @@ def sync_emails(limit=20):
 
     count = 0
 
+    # 对每封新邮件进行 AI 分析并入库
     for record in records:
         ai = analyze_email(record["subject"], record["body"])
 

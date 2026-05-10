@@ -1,3 +1,9 @@
+"""
+REST API 路由模块
+提供邮件分类、邮件同步、邮件查询、模板管理、回复发送等 HTTP 接口。
+所有路由通过 NiceGUI 的 app 注册，可被前端页面和外部 HTTP 客户端调用。
+"""
+
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -30,6 +36,7 @@ from models import (
 
 @app.get("/api/categories")
 def api_categories():
+    """获取邮件分类列表。"""
     return {
         "categories": get_categories()
     }
@@ -37,6 +44,7 @@ def api_categories():
 
 @app.put("/api/categories")
 def api_save_categories(payload: CategoriesUpdateDTO):
+    """保存邮件分类列表。"""
     return {
         "ok": True,
         "categories": save_categories(payload.categories),
@@ -45,6 +53,7 @@ def api_save_categories(payload: CategoriesUpdateDTO):
 
 @app.post("/api/sync")
 def api_sync(limit: int = 20):
+    """触发邮件同步（从 POP3 拉取新邮件并 AI 分析）。"""
     count = sync_emails(limit=limit)
     return {
         "ok": True,
@@ -54,6 +63,7 @@ def api_sync(limit: int = 20):
 
 @app.get("/api/emails")
 def api_list_emails(category: str | None = None, include_deleted: bool = False):
+    """获取邮件列表，支持按分类筛选。"""
     return {
         "items": list_emails(
             category=category,
@@ -64,6 +74,7 @@ def api_list_emails(category: str | None = None, include_deleted: bool = False):
 
 @app.get("/api/emails/{email_id}")
 def api_get_email(email_id: int):
+    """获取单封邮件详情。"""
     data = get_email(email_id)
     if not data:
         return {
@@ -79,6 +90,7 @@ def api_get_email(email_id: int):
 
 @app.get("/api/emails/{email_id}/attachments/{attachment_id}")
 def api_download_attachment(email_id: int, attachment_id: int):
+    """下载邮件的指定附件。"""
     attachment = get_email_attachment(email_id, attachment_id)
     if not attachment:
         raise HTTPException(status_code=404, detail="附件不存在")
@@ -96,6 +108,7 @@ def api_download_attachment(email_id: int, attachment_id: int):
 
 @app.patch("/api/emails/{email_id}/status")
 def api_update_email_status(email_id: int, payload: EmailStatusUpdateDTO):
+    """更新邮件状态（已读/已删除）。"""
     update_email_status(
         email_id=email_id,
         is_read=payload.is_read,
@@ -108,6 +121,7 @@ def api_update_email_status(email_id: int, payload: EmailStatusUpdateDTO):
 
 @app.get("/api/templates/{category}")
 def api_get_template(category: str):
+    """获取指定分类的回复模板。"""
     return {
         "category": category,
         "content": get_template(category),
@@ -116,6 +130,7 @@ def api_get_template(category: str):
 
 @app.put("/api/templates")
 def api_save_template(payload: TemplateUpdateDTO):
+    """保存指定分类的回复模板。"""
     save_template(payload.category, payload.content)
     return {
         "ok": True,
@@ -124,6 +139,7 @@ def api_save_template(payload: TemplateUpdateDTO):
 
 @app.post("/api/templates/suggest")
 def api_suggest_template(payload: TemplateSuggestDTO):
+    """请求 AI 优化回复模板。"""
     content = suggest_template(
         category=payload.category,
         current_template=payload.current_template,
@@ -137,6 +153,7 @@ def api_suggest_template(payload: TemplateSuggestDTO):
 
 @app.get("/api/emails/{email_id}/reply-draft")
 def api_reply_draft(email_id: int):
+    """获取邮件的回复草稿（模板渲染后的内容）。"""
     email_data = get_email(email_id)
 
     if not email_data:
@@ -158,6 +175,7 @@ def api_reply_draft(email_id: int):
 
 @app.post("/api/emails/{email_id}/send-reply")
 def api_send_reply(email_id: int, payload: ReplySendDTO):
+    """发送邮件回复。"""
     email_data = get_email(email_id)
 
     if not email_data:

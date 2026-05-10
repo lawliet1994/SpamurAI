@@ -1,3 +1,9 @@
+"""
+数据库操作模块
+负责 SQLite 数据库的初始化、邮件 CRUD 操作以及附件管理。
+使用 sqlite3.Row 作为行工厂，方便通过列名访问数据。
+"""
+
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 import sqlite3
@@ -6,18 +12,22 @@ from zoneinfo import ZoneInfo
 from config import DB_PATH, get_default_category
 
 
+# 本地时区（上海）
 LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
 def get_conn():
+    """获取数据库连接，设置行工厂为 sqlite3.Row（支持按列名访问）。"""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def init_db():
+    """初始化数据库表结构和索引（幂等操作，表不存在时才创建）。"""
     conn = get_conn()
 
+    # 邮件主表
     conn.execute("""
     CREATE TABLE IF NOT EXISTS emails (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -48,6 +58,7 @@ def init_db():
     ON emails(is_read, is_deleted)
     """)
 
+    # 附件表
     conn.execute("""
     CREATE TABLE IF NOT EXISTS email_attachments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,6 +81,7 @@ def init_db():
 
 
 def insert_email(data: dict):
+    """插入一封新邮件，若 uid 已存在则忽略。"""
     conn = get_conn()
     conn.execute("""
     INSERT OR IGNORE INTO emails (
@@ -96,6 +108,7 @@ def insert_email(data: dict):
 
 
 def email_exists(uid: str) -> bool:
+    """检查指定 uid 的邮件是否已存在（用于去重）。"""
     conn = get_conn()
     row = conn.execute("SELECT 1 FROM emails WHERE uid = ? LIMIT 1", (uid,)).fetchone()
     conn.close()
@@ -103,6 +116,7 @@ def email_exists(uid: str) -> bool:
 
 
 def update_email_analysis(email_id: int, analysis: dict):
+    """更新邮件 AI 分析结果（分类、摘要、优先级、会议信息、建议动作）。"""
     conn = get_conn()
     conn.execute("""
     UPDATE emails
@@ -127,6 +141,7 @@ def update_email_analysis(email_id: int, analysis: dict):
 
 
 def _parse_received_at(value: str):
+    """解析邮件接收时间为带时区的 datetime 对象，解析失败返回 None。"""
     try:
         received_at = parsedate_to_datetime(value or "")
         if received_at.tzinfo is None:
@@ -138,6 +153,7 @@ def _parse_received_at(value: str):
 
 
 def _email_sort_key(row: dict):
+    """邮件排序键：按接收时间降序，时间相同按 id 降序。"""
     received_at = _parse_received_at(row.get("received_at"))
     if received_at is None:
         received_at = datetime.min.replace(tzinfo=timezone.utc)
@@ -146,6 +162,7 @@ def _email_sort_key(row: dict):
 
 
 def list_emails(category=None, include_deleted=False):
+    """列出邮件列表，支持按分类筛选，默认排除已删除邮件。"""
     conn = get_conn()
 
     sql = """
@@ -168,6 +185,7 @@ def list_emails(category=None, include_deleted=False):
 
 
 def list_emails_on_date(target_date: date | None = None, include_deleted=False):
+    """列出指定日期收到的邮件，默认今天。"""
     target_date = target_date or datetime.now(LOCAL_TIMEZONE).date()
     rows = list_emails(include_deleted=include_deleted)
 
@@ -181,10 +199,12 @@ def list_emails_on_date(target_date: date | None = None, include_deleted=False):
 
 
 def _is_meeting_email(row: dict) -> bool:
+    """判断是否为会议相关邮件。"""
     return bool((row.get("meeting_time") or "").strip()) or row.get("category") == "会议邀约"
 
 
 def list_meeting_emails(include_deleted=False):
+    """列出所有会议相关邮件。"""
     return [
         row for row in list_emails(include_deleted=include_deleted)
         if _is_meeting_email(row)
@@ -192,6 +212,7 @@ def list_meeting_emails(include_deleted=False):
 
 
 def list_meeting_emails_on_date(target_date: date | None = None, include_deleted=False):
+    """列出指定日期的会议相关邮件。"""
     return [
         row for row in list_emails_on_date(target_date, include_deleted=include_deleted)
         if _is_meeting_email(row)
@@ -199,6 +220,7 @@ def list_meeting_emails_on_date(target_date: date | None = None, include_deleted
 
 
 def _matches_filter(row: dict, filter_key: str | None) -> bool:
+    """判断邮件是否匹配指定的筛选条件。"""
     if not filter_key or filter_key == "all":
         return True
     if filter_key == "high":
@@ -221,6 +243,7 @@ def list_filtered_emails(
     target_date: date | None = None,
     include_deleted=False,
 ):
+    """组合筛选邮件：支持范围（今天/全部）、筛选键、分类、日期等多维度。"""
     if scope == "today":
         rows = list_emails_on_date(target_date, include_deleted=include_deleted)
     elif category:
@@ -235,6 +258,7 @@ def list_filtered_emails(
 
 
 def _needs_analysis(row: dict) -> bool:
+    """判断邮件是否需要 AI 分析（分类/摘要/优先级为空或分析失败）。"""
     category = row.get("category") or ""
     summary = row.get("summary") or ""
     priority = row.get("priority") or ""
@@ -248,6 +272,7 @@ def _needs_analysis(row: dict) -> bool:
 
 
 def list_emails_needing_analysis_on_date(target_date: date | None = None):
+    """列出指定日期需要补 AI 分析的邮件。"""
     return [
         row for row in list_emails_on_date(target_date)
         if _needs_analysis(row)
@@ -255,6 +280,7 @@ def list_emails_needing_analysis_on_date(target_date: date | None = None):
 
 
 def get_email(email_id: int):
+    """根据 ID 获取单封邮件详情。"""
     conn = get_conn()
     row = conn.execute("SELECT * FROM emails WHERE id = ?", (email_id,)).fetchone()
     conn.close()
@@ -262,6 +288,7 @@ def get_email(email_id: int):
 
 
 def update_email_status(email_id: int, is_read=None, is_deleted=None):
+    """更新邮件状态（已读/已删除），只更新传入的非 None 字段。"""
     conn = get_conn()
 
     if is_read is not None:
@@ -275,6 +302,7 @@ def update_email_status(email_id: int, is_read=None, is_deleted=None):
 
 
 def update_email_meeting(email_id: int, meeting_time: str, meeting_location: str):
+    """更新邮件的会议时间和地点。"""
     conn = get_conn()
     conn.execute(
         "UPDATE emails SET meeting_time = ?, meeting_location = ? WHERE id = ?",
@@ -285,6 +313,7 @@ def update_email_meeting(email_id: int, meeting_time: str, meeting_location: str
 
 
 def insert_email_attachments(email_uid: str, attachments: list[dict]):
+    """批量插入邮件附件（先删后插，保证附件信息为最新）。"""
     if not attachments:
         return
 
@@ -310,6 +339,7 @@ def insert_email_attachments(email_uid: str, attachments: list[dict]):
 
 
 def list_email_attachments(email_id: int):
+    """列出某封邮件的所有附件（通过 email_id 关联）。"""
     conn = get_conn()
     rows = conn.execute("""
     SELECT
@@ -328,6 +358,7 @@ def list_email_attachments(email_id: int):
 
 
 def get_email_attachment(email_id: int, attachment_id: int):
+    """获取单个附件的详细信息（用于下载）。"""
     conn = get_conn()
     row = conn.execute("""
     SELECT a.*

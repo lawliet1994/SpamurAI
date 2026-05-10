@@ -1,3 +1,9 @@
+"""
+UI 页面模块
+定义应用的三个主要页面：首页仪表盘、邮件工作台、模板管理。
+使用 NiceGUI 组件构建界面，包含邮件卡、会议时间线、AI 分析、回复助手等功能。
+"""
+
 import asyncio
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
@@ -25,10 +31,12 @@ from services.template_service import get_template, init_templates, save_templat
 from services.ai_service import analyze_email, suggest_template
 
 
+# 本地时区（上海）
 LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
 def apply_style():
+    """注入全局 CSS 样式和主题变量（日间/暗黑模式）。"""
     ui.colors(
         primary="#1f1a14",
         secondary="#b99b5f",
@@ -440,7 +448,10 @@ def apply_style():
 
 
 def render_header(active: str, on_sync=None):
+    """渲染顶部导航栏，包含品牌名、导航按钮、主题切换和同步按钮。"""
+
     def toggle_theme():
+        """切换日间/暗黑模式并持久化到 localStorage。"""
         ui.run_javascript("""
         const root = document.documentElement;
         const next = root.dataset.theme === "dark" ? "light" : "dark";
@@ -475,6 +486,7 @@ def render_header(active: str, on_sync=None):
         return sync_btn
 
 
+# 首页仪表盘的筛选器配置
 DASHBOARD_FILTERS = {
     "all": "今日邮件",
     "high": "高优先级",
@@ -485,10 +497,12 @@ DASHBOARD_FILTERS = {
 }
 
 def dashboard_filter_url(filter_key: str) -> str:
+    """生成首页仪表盘筛选卡片的跳转 URL。"""
     return f"/mail?scope=today&filter={filter_key}"
 
 
 def render_priority_badge(priority: str | None):
+    """渲染优先级标签（高/中/低），带颜色区分。"""
     colors = {
         "高": "red",
         "中": "yellow",
@@ -498,10 +512,12 @@ def render_priority_badge(priority: str | None):
 
 
 def render_category_badge(category: str | None):
+    """渲染分类标签。"""
     ui.badge(category or "未分类").classes("elegant-badge category-badge")
 
 
 def unread_counts_by_category(rows: list[dict]) -> tuple[int, dict[str, int]]:
+    """统计各分类的未读邮件数，返回 (总未读数, {分类: 未读数})。"""
     counts = {}
     total = 0
 
@@ -517,6 +533,7 @@ def unread_counts_by_category(rows: list[dict]) -> tuple[int, dict[str, int]]:
 
 
 def format_email_time(value: str | None) -> str:
+    """将邮件接收时间格式化为本地时间字符串 "YYYY-MM-DD HH:MM"。"""
     if not value:
         return ""
 
@@ -532,7 +549,7 @@ def format_email_time(value: str | None) -> str:
 
 
 def _parse_meeting_dt(meeting_time: str):
-    """Try to parse meeting_time to datetime, return None if unparseable."""
+    """尝试解析会议时间字符串为 datetime 对象，支持多种日期格式。"""
     if not meeting_time:
         return None
 
@@ -562,7 +579,7 @@ def _parse_meeting_dt(meeting_time: str):
 
 
 def _split_meetings(rows):
-    """Split meeting rows into upcoming and past based on parsed time."""
+    """将会议列表按时间分为即将进行和已结束两部分。"""
     from datetime import datetime
 
     now = datetime.now(LOCAL_TIMEZONE)
@@ -578,7 +595,7 @@ def _split_meetings(rows):
 
 
 def format_meeting_relative(meeting_time: str) -> str:
-    """Parse meeting_time and return '14:30 · 2小时后' style label."""
+    """解析会议时间并返回相对时间标签，如 '14:30 · 2小时后'。"""
     dt = _parse_meeting_dt(meeting_time)
     if dt is None:
         return meeting_time.strip() if meeting_time else ""
@@ -612,6 +629,7 @@ def format_meeting_relative(meeting_time: str) -> str:
 
 
 def email_meta_text(row: dict) -> str:
+    """生成邮件的元信息文本（发件人 + 时间）。"""
     sender = row.get("sender") or "未知发件人"
     received_at = format_email_time(row.get("received_at"))
     time_part = f" · {received_at}" if received_at else ""
@@ -619,6 +637,7 @@ def email_meta_text(row: dict) -> str:
 
 
 def render_sender_summary(row: dict, on_click=None):
+    """渲染邮件的发件人和摘要信息行。"""
     summary = row.get("summary") or "无摘要"
     tone_class = "text-gray-500" if row.get("is_read") else "text-gray-700"
     with ui.column().classes("w-full gap-0") as container:
@@ -631,6 +650,7 @@ def render_sender_summary(row: dict, on_click=None):
 
 
 def render_clickable_label(text: str, classes: str, row: dict, on_click=None):
+    """渲染一个可点击的文本标签。"""
     label = ui.label(text).classes(classes)
     if on_click:
         label.classes("cursor-pointer")
@@ -639,22 +659,26 @@ def render_clickable_label(text: str, classes: str, row: dict, on_click=None):
 
 
 def stop_card_click(element):
+    """阻止事件冒泡到外层卡片（用于卡片内的按钮等交互元素）。"""
     element.on("click", js_handler="(event) => event.stopPropagation()")
     return element
 
 
 def mail_card_classes(row: dict, clickable: bool = False) -> str:
+    """根据邮件状态生成卡片的 CSS 类名。"""
     read_class = "mail-card-read" if row.get("is_read") else "mail-card-unread"
     cursor_class = "cursor-pointer" if clickable else ""
     return f"mail-card {read_class} w-full {cursor_class}".strip()
 
 
 def mail_subject_classes(row: dict) -> str:
+    """根据邮件已读状态生成主题的 CSS 类名（已读变细，未读加粗）。"""
     weight_class = "font-medium text-gray-600" if row.get("is_read") else "font-bold"
     return f"text-lg {weight_class} flex-1 min-w-0 truncate cursor-pointer"
 
 
 def analyze_rows(rows):
+    """对邮件列表逐封进行 AI 分析并更新数据库。"""
     analyzed = 0
     for row in rows:
         analysis = analyze_email(row["subject"] or "", row["body"] or "")
@@ -664,6 +688,7 @@ def analyze_rows(rows):
 
 
 def sync_and_analyze_today(limit=20):
+    """同步新邮件并对今天需要分析的邮件补跑 AI 分析。"""
     synced = sync_emails(limit=limit)
     rows = list_emails_needing_analysis_on_date()
     analyzed = analyze_rows(rows)
@@ -671,6 +696,7 @@ def sync_and_analyze_today(limit=20):
 
 
 async def run_home_background_sync(sync_status):
+    """首页后台同步任务，在页面加载后异步执行。"""
     sync_status.text = "已触发后台同步和分析..."
     try:
         count, analyzed = await asyncio.to_thread(sync_and_analyze_today, limit=20)
@@ -684,11 +710,13 @@ async def run_home_background_sync(sync_status):
 
 @ui.page("/")
 async def home_page():
+    """首页仪表盘页面 — 今日邮件简报、重点邮件、会议时间线、风险警示。"""
     apply_style()
 
     sync_btn_holder = [None]
 
     async def do_sync():
+        """手动同步按钮回调。"""
         if sync_btn_holder[0]:
             sync_btn_holder[0].props(add="loading")
         try:
@@ -707,6 +735,7 @@ async def home_page():
     asyncio.create_task(run_home_background_sync(sync_status))
 
     with ui.row().classes("w-full h-[calc(100vh-6.5rem)] no-wrap"):
+        # 按条件筛选今日邮件
         today_rows = list_emails_on_date()
         high_rows = [row for row in today_rows if row.get("priority") == "高"]
         meeting_rows = list_meeting_emails_on_date()
@@ -714,6 +743,7 @@ async def home_page():
         reply_rows = [row for row in today_rows if row.get("category") == "待我回复"]
         risk_rows = [row for row in today_rows if row.get("category") == "风险警示"]
         unread_rows = [row for row in today_rows if not row.get("is_read")]
+        # 重点关注邮件：高优先级 + 待回复 + 风险 + 会议
         focus_rows = [
             row for row in today_rows
             if row in high_rows or row in reply_rows or row in risk_rows or row in meeting_rows
@@ -724,10 +754,12 @@ async def home_page():
             category = row.get("category") or "未分类"
             category_counts[category] = category_counts.get(category, 0) + 1
 
+        # 左侧：仪表盘主内容区
         with ui.column().classes("flex-1 h-full p-4 overflow-auto"):
             ui.label("今日邮件简报").classes("text-2xl gold-title")
             ui.label("领导每日概览").classes("text-sm text-gray-500 mb-3")
 
+            # 统计卡片行
             with ui.row().classes("w-full gap-3"):
                 for title, value, filter_key in [
                     ("今日邮件", len(today_rows), "all"),
@@ -744,6 +776,7 @@ async def home_page():
                         ui.label(str(value)).classes("text-3xl gold-title")
                         ui.label(title).classes("text-sm text-gray-600")
 
+            # 每日摘要文本
             with ui.card().classes("panel w-full p-4 mt-4"):
                 if today_rows:
                     summary = (
@@ -755,6 +788,7 @@ async def home_page():
                     summary = "今天暂未同步到邮件。"
                 ui.label(summary).classes("text-base")
 
+            # 重点关注邮件列表
             ui.label("今日重点").classes("text-xl gold-title mt-5")
             if focus_rows:
                 for row in focus_rows:
@@ -770,11 +804,13 @@ async def home_page():
             else:
                 ui.label("暂无需要重点关注的邮件。").classes("text-sm text-gray-500")
 
+            # 分类分布标签
             ui.label("分类分布").classes("text-xl gold-title mt-5")
             with ui.row().classes("gap-2"):
                 for category, count in sorted(category_counts.items(), key=lambda item: item[1], reverse=True):
                     render_category_badge(f"{category} {count}")
 
+        # 右侧：会议时间线面板
         with ui.column().classes("w-[380px] h-full p-4 overflow-auto"):
             ui.label("今日会议时间线").classes("text-xl gold-title mb-3")
             if meeting_timeline_rows:
@@ -787,12 +823,14 @@ async def home_page():
                 home_edit_row = {"value": None}
 
                 def open_home_meeting_edit(row):
+                    """打开首页会议编辑对话框。"""
                     home_edit_row["value"] = row
                     home_edit_time.value = row.get("meeting_time") or ""
                     home_edit_location.value = row.get("meeting_location") or ""
                     home_edit_dialog.open()
 
                 async def save_home_meeting_edit():
+                    """保存首页会议编辑结果。"""
                     row = home_edit_row["value"]
                     if not row:
                         return
@@ -806,6 +844,7 @@ async def home_page():
                     ui.notify("会议信息已更新")
                     ui.navigate.reload()
 
+                # 会议信息编辑对话框
                 with ui.dialog() as home_edit_dialog, ui.card().classes("panel w-[420px] p-4"):
                     ui.label("编辑会议信息").classes("text-lg gold-title mb-3")
                     home_edit_time = ui.input(
@@ -819,6 +858,7 @@ async def home_page():
                         ui.button("保存", on_click=save_home_meeting_edit)
 
                 def _home_timeline_item(row):
+                    """渲染首页时间线中的一个会议项。"""
                     time_label = format_meeting_relative(row.get("meeting_time") or "")
                     with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
                         with ui.column().classes("min-w-0 flex-1 gap-0"):
@@ -830,11 +870,13 @@ async def home_page():
                             if row.get("meeting_location"):
                                 ui.label(row["meeting_location"]).classes("timeline-location truncate")
 
+                # 即将进行的会议
                 if upcoming:
                     with ui.column().classes("meeting-timeline w-full"):
                         for row in upcoming:
                             _home_timeline_item(row)
 
+                # 已结束的会议（可折叠）
                 if past:
                     if not upcoming:
                         with ui.column().classes("meeting-timeline w-full"):
@@ -874,14 +916,17 @@ async def home_page():
 
 @ui.page("/mail")
 def index_page(request: Request):
+    """邮件工作台页面 — 左侧分类导航、中间邮件列表、右侧回复助手和会议时间线。"""
     apply_style()
     categories = get_categories()
+    # 从 URL 参数中获取初始筛选条件
     initial_scope = request.query_params.get("scope")
     initial_filter = request.query_params.get("filter")
     if initial_filter not in DASHBOARD_FILTERS:
         initial_scope = None
         initial_filter = None
 
+    # 页面状态（使用字典包装以实现闭包内的可变引用）
     selected_category = {"value": None}
     selected_scope = {"value": initial_scope if initial_scope == "today" else None}
     selected_filter = {"value": initial_filter}
@@ -891,6 +936,7 @@ def index_page(request: Request):
     sync_btn_holder = [None]
 
     async def do_sync():
+        """邮件工作台的同步按钮回调。"""
         if sync_btn_holder[0]:
             sync_btn_holder[0].props(add="loading")
         ui.notify("开始同步并补齐今日 AI 分析")
@@ -911,11 +957,13 @@ def index_page(request: Request):
     sync_btn_holder[0] = render_header("mail", do_sync)
 
     with ui.row().classes("w-full h-[calc(100vh-4rem)] no-wrap"):
+        # 左侧：分类导航栏
         with ui.column().classes("side w-64 h-full overflow-auto p-4 gap-1") as side_area:
             _nav_rows = {}
             _nav_badges = {}
 
             def choose_category(cat):
+                """选择分类后刷新邮件列表。"""
                 selected_category["value"] = cat
                 selected_scope["value"] = None
                 selected_filter["value"] = None
@@ -923,6 +971,7 @@ def index_page(request: Request):
                 render_email_list()
 
             def make_nav_button(label, category, icon):
+                """创建分类导航按钮项（含未读标记）。"""
                 with ui.row().classes(
                     "category-nav-item items-center justify-between no-wrap"
                 ).on("click", lambda c=category: choose_category(c), args=[]) as row:
@@ -935,6 +984,7 @@ def index_page(request: Request):
                 _nav_badges[category] = badge
 
             def build_sidebar():
+                """构建侧边栏的导航项。"""
                 side_area.clear()
                 _nav_rows.clear()
                 _nav_badges.clear()
@@ -947,6 +997,7 @@ def index_page(request: Request):
                         make_nav_button(cat, cat, "label")
 
             def update_sidebar_state():
+                """更新侧边栏：刷新未读计数和高亮当前选中项。"""
                 total_unread, category_unread = unread_counts_by_category(list_emails())
                 for cat, row in _nav_rows.items():
                     badge = _nav_badges.get(cat)
@@ -970,10 +1021,12 @@ def index_page(request: Request):
             build_sidebar()
             update_sidebar_state()
 
+        # 中间：邮件列表区域
         with ui.column().classes("flex-1 h-full p-4 overflow-auto"):
             page_title = ui.label("全部邮件").classes("text-xl gold-title mb-2")
             mail_area = ui.column().classes("w-full")
 
+        # 右侧：回复助手 + 会议时间线面板
         with ui.column().classes("w-[440px] h-full p-4 overflow-auto"):
             with ui.column().classes("w-full") as reply_panel:
                 reply_panel.visible = False
@@ -992,10 +1045,11 @@ def index_page(request: Request):
 
                 reply_editor = ui.textarea(
                     label="回复草稿",
-                    placeholder="点击邮件的“回复”后自动生成"
+                    placeholder='点击邮件的"回复"后自动生成'
                 ).classes("w-full").props("rows=9 outlined")
 
                 async def send_current_reply():
+                    """发送当前邮件回复。"""
                     row = selected_email["value"]
                     draft = reply_editor.value or ""
                     if not row:
@@ -1014,6 +1068,7 @@ def index_page(request: Request):
 
                     ui.notify(f"回复已发送给 {sent['to']}")
 
+                # 发送确认对话框
                 with ui.dialog() as send_dialog, ui.card().classes("panel w-[420px] p-4"):
                     ui.label("确认发送回复").classes("text-lg gold-title")
                     send_confirm_text = ui.label("").classes("text-sm text-gray-600")
@@ -1022,6 +1077,7 @@ def index_page(request: Request):
                         ui.button("确认发送", on_click=send_current_reply)
 
                 def confirm_send_reply():
+                    """打开发送确认对话框。"""
                     row = selected_email["value"]
                     if not row:
                         ui.notify("请先选择一封邮件", type="warning")
@@ -1044,6 +1100,7 @@ def index_page(request: Request):
                 ).classes("w-full").props("rows=9 outlined")
 
                 def save_current_template():
+                    """保存当前编辑的模板。"""
                     category = selected_template_category["value"]
                     if not category:
                         ui.notify("请先选择一封邮件", type="warning")
@@ -1053,6 +1110,7 @@ def index_page(request: Request):
                     ui.notify(f"已保存 {category} 模板")
 
                 async def suggest_current_template():
+                    """请求 AI 优化当前模板。"""
                     row = selected_email["value"]
                     category = selected_template_category["value"]
 
@@ -1080,7 +1138,10 @@ def index_page(request: Request):
             ui.label("所有会议时间线").classes("text-lg gold-title")
             meeting_area = ui.column().classes("w-full")
 
+    # --- 邮件工作台的核心交互函数 ---
+
     def open_reply(row):
+        """打开邮件回复面板：标记已读、加载模板并渲染回复草稿。"""
         if not row.get("is_read"):
             update_email_status(row["id"], is_read=1)
             row = get_email(row["id"]) or row
@@ -1099,6 +1160,8 @@ def index_page(request: Request):
         received_at = format_email_time(row.get("received_at"))
         reply_received_at.text = f"接收时间：{received_at}" if received_at else ""
         body_viewer.value = row.get("body") or "无正文或附件内容"
+
+        # 加载附件列表
         attachment_area.clear()
         attachments = list_email_attachments(row["id"])
         with attachment_area:
@@ -1114,19 +1177,23 @@ def index_page(request: Request):
         template_editor.value = raw_template
 
     def toggle_read(row):
+        """切换邮件已读/未读状态。"""
         update_email_status(row["id"], is_read=0 if row.get("is_read") else 1)
         update_sidebar_state()
         render_email_list()
 
     def delete_mail(row):
+        """软删除邮件。"""
         update_email_status(row["id"], is_deleted=1)
         update_sidebar_state()
         render_email_list()
         render_meetings()
 
+    # 正在 AI 分析的邮件 ID 集合（用于显示加载状态）
     analyzing_ids = set()
 
     async def analyze_mail(row):
+        """对单封邮件执行 AI 分析。"""
         analyzing_ids.add(row["id"])
         render_email_list()
         try:
@@ -1149,6 +1216,7 @@ def index_page(request: Request):
         render_meetings()
 
     def render_email_list():
+        """重新渲染邮件列表（根据当前筛选条件）。"""
         mail_area.clear()
 
         cat = selected_category["value"]
@@ -1179,14 +1247,18 @@ def index_page(request: Request):
                         with ui.row().classes("items-center gap-1 no-wrap shrink-0"):
                             render_category_badge(row.get("category"))
                             render_priority_badge(row.get("priority"))
+                            # AI 分析按钮（阻止冒泡）
                             with stop_card_click(ui.button(icon="auto_awesome", on_click=lambda r=row: analyze_mail(r)).props("flat dense round" + (" loading" if row["id"] in analyzing_ids else "")).classes("ai-analysis-button")):
                                 ui.tooltip("AI 分析")
+                            # 回复按钮（阻止冒泡）
                             with stop_card_click(ui.button(icon="reply", on_click=lambda r=row: open_reply(r)).props("flat dense round")):
                                 ui.tooltip("回复")
+                            # 已读/未读切换按钮
                             read_icon = "mark_email_unread" if row.get("is_read") else "done"
                             read_tooltip = "标为未读" if row.get("is_read") else "已读"
                             with stop_card_click(ui.button(icon=read_icon, on_click=lambda r=row: toggle_read(r)).props("flat dense round")):
                                 ui.tooltip(read_tooltip)
+                            # 删除按钮
                             with stop_card_click(ui.button(icon="delete", color="negative", on_click=lambda r=row: delete_mail(r)).props("flat dense round")):
                                 ui.tooltip("删除")
 
@@ -1198,15 +1270,19 @@ def index_page(request: Request):
                     if row["suggested_action"]:
                         ui.label(f"建议：{row['suggested_action']}").classes("text-sm text-amber-900")
 
+    # --- 会议时间线编辑功能 ---
+
     edit_meeting_row = {"value": None}
 
     def open_meeting_edit(row):
+        """打开会议信息编辑对话框。"""
         edit_meeting_row["value"] = row
         edit_meeting_time.value = row.get("meeting_time") or ""
         edit_meeting_location.value = row.get("meeting_location") or ""
         edit_meeting_dialog.open()
 
     async def save_meeting_edit():
+        """保存会议信息编辑结果。"""
         row = edit_meeting_row["value"]
         if not row:
             return
@@ -1223,6 +1299,7 @@ def index_page(request: Request):
         render_meetings()
         render_email_list()
 
+    # 会议编辑对话框
     with ui.dialog() as edit_meeting_dialog, ui.card().classes("panel w-[420px] p-4"):
         ui.label("编辑会议信息").classes("text-lg gold-title mb-3")
         edit_meeting_time = ui.input(
@@ -1236,6 +1313,7 @@ def index_page(request: Request):
             ui.button("保存", on_click=save_meeting_edit)
 
     def render_meetings():
+        """重新渲染所有会议时间线。"""
         meeting_area.clear()
         rows = list_meeting_emails()
         sorted_rows = sorted(
@@ -1251,6 +1329,7 @@ def index_page(request: Request):
             upcoming, past = _split_meetings(sorted_rows)
 
             def _render_meeting(row):
+                """渲染时间线中的一个会议项。"""
                 time_label = format_meeting_relative(row.get("meeting_time") or "")
                 with ui.row().classes("timeline-item items-start gap-2 no-wrap w-full"):
                     with ui.column().classes("min-w-0 flex-1 gap-0"):
@@ -1264,11 +1343,13 @@ def index_page(request: Request):
                         with ui.row().classes("gap-1 mt-1"):
                             ui.button("回复", on_click=lambda r=row: open_reply(r)).props("flat dense size=sm")
 
+            # 即将进行的会议
             if upcoming:
                 with ui.column().classes("meeting-timeline w-full"):
                     for row in upcoming:
                         _render_meeting(row)
 
+            # 已结束的会议（可折叠）
             if past:
                 if not upcoming:
                     with ui.column().classes("meeting-timeline w-full"):
@@ -1293,12 +1374,14 @@ def index_page(request: Request):
                         f"{len(past)} 场已结束 ▼", on_click=toggle_past
                     ).props("flat dense size=sm")
 
+    # 初始化渲染
     render_email_list()
     render_meetings()
 
 
 @ui.page("/templates")
 def templates_page():
+    """模板管理页面 — 管理邮件分类、回复模板和分类识别提示词。"""
     apply_style()
     categories = get_categories()
 
@@ -1307,6 +1390,7 @@ def templates_page():
     with ui.column().classes("w-full h-[calc(100vh-4rem)] p-5 overflow-auto"):
         ui.label("回复模板管理").classes("text-2xl gold-title mb-4")
 
+        # 分类管理区域
         ui.label("邮件分类").classes("text-lg gold-title")
 
         category_editor = ui.textarea(
@@ -1315,6 +1399,7 @@ def templates_page():
         ).classes("w-80").props("rows=8 outlined")
 
         def save_category_config():
+            """保存分类配置。"""
             try:
                 updated = save_categories(category_editor.value.splitlines())
                 init_templates()
@@ -1330,6 +1415,7 @@ def templates_page():
 
         ui.separator().classes("my-4")
 
+        # 模板编辑区域
         selected = ui.select(
             categories,
             value=categories[0],
@@ -1341,9 +1427,11 @@ def templates_page():
         ).classes("w-full").props("rows=22 outlined")
 
         def load():
+            """加载当前选中分类的模板内容。"""
             editor.value = get_template(selected.value)
 
         def save():
+            """保存当前模板。"""
             save_template(selected.value, editor.value or "")
             ui.notify("模板已保存")
 
@@ -1356,6 +1444,7 @@ def templates_page():
 
         ui.separator().classes("my-4")
 
+        # 分类识别提示词管理区域
         ui.label("分类识别提示词").classes("text-lg gold-title")
         ui.label(
             '为每个分类写一段提示词，告诉 AI 什么邮件应该归入该分类。'
@@ -1376,9 +1465,11 @@ def templates_page():
         ).classes("w-full").props("rows=6 outlined")
 
         def load_prompt():
+            """加载当前分类的识别提示词。"""
             prompt_editor.value = all_prompts.get(prompt_selected.value, "")
 
         def save_prompt():
+            """保存当前分类的识别提示词。"""
             save_category_prompt(prompt_selected.value, prompt_editor.value or "")
             all_prompts[prompt_selected.value] = prompt_editor.value or ""
             ui.notify(f"「{prompt_selected.value}」提示词已保存，后续 AI 分析会参考")
