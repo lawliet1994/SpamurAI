@@ -171,8 +171,9 @@ def save_original_attachments(uid: str, msg):
 
 
 def extract_body(msg):
-    """从邮件中提取正文（优先 text/plain，不支持 multipart 时回退到整体载荷）。"""
+    """从邮件中提取正文（优先 text/plain，其次 text/html）。"""
     if msg.is_multipart():
+        html_fallback = None
         for part in msg.walk():
             content_type = part.get_content_type()
             content_disposition = str(part.get("Content-Disposition", ""))
@@ -184,10 +185,25 @@ def extract_body(msg):
                         part.get_content_charset() or "utf-8",
                         errors="ignore",
                     )
+            if content_type == "text/html" and "attachment" not in content_disposition:
+                if html_fallback is None:
+                    payload = part.get_payload(decode=True)
+                    if payload:
+                        html_fallback = payload.decode(
+                            part.get_content_charset() or "utf-8",
+                            errors="ignore",
+                        )
+
+        if html_fallback:
+            return _html_to_text(html_fallback)
 
     payload = msg.get_payload(decode=True)
     if payload:
-        return payload.decode(msg.get_content_charset() or "utf-8", errors="ignore")
+        raw = payload.decode(msg.get_content_charset() or "utf-8", errors="ignore")
+        content_type = msg.get_content_type()
+        if content_type == "text/html":
+            return _html_to_text(raw)
+        return raw
 
     return ""
 
