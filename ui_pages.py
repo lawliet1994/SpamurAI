@@ -1205,15 +1205,21 @@ def index_page(request: Request):
             await asyncio.to_thread(update_email_analysis, row["id"], analysis)
         except Exception as exc:
             analyzing_ids.discard(row["id"])
-            ui.notify(f"AI 分析失败：{exc}", type="negative")
-            render_email_list()
+            try:
+                ui.notify(f"AI 分析失败：{exc}", type="negative")
+                render_email_list()
+            except RuntimeError:
+                pass
             return
 
         analyzing_ids.discard(row["id"])
         selected_email["value"] = get_email(row["id"])
-        ui.notify("AI 分析完成")
-        render_email_list()
-        render_meetings()
+        try:
+            ui.notify("AI 分析完成")
+            render_email_list()
+            render_meetings()
+        except RuntimeError:
+            pass
 
     def render_email_list():
         """重新渲染邮件列表（根据当前筛选条件）。"""
