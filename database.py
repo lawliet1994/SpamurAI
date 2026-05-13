@@ -33,6 +33,8 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         uid TEXT UNIQUE,
         sender TEXT,
+        recipient TEXT,
+        cc TEXT,
         subject TEXT,
         body TEXT,
         received_at TEXT,
@@ -47,6 +49,13 @@ def init_db():
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
     """)
+
+    # 迁移：为已有数据库添加 recipient/cc 列
+    for col in ("recipient", "cc"):
+        try:
+            conn.execute(f"ALTER TABLE emails ADD COLUMN {col} TEXT")
+        except sqlite3.OperationalError:
+            pass  # 列已存在
 
     conn.execute("""
     CREATE INDEX IF NOT EXISTS idx_emails_category
@@ -85,14 +94,16 @@ def insert_email(data: dict):
     conn = get_conn()
     conn.execute("""
     INSERT OR IGNORE INTO emails (
-        uid, sender, subject, body, received_at,
+        uid, sender, recipient, cc, subject, body, received_at,
         category, summary, priority,
         meeting_time, meeting_location, suggested_action
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         data["uid"],
         data["sender"],
+        data.get("recipient", ""),
+        data.get("cc", ""),
         data["subject"],
         data["body"],
         data["received_at"],

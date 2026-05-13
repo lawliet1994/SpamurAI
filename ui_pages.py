@@ -443,6 +443,131 @@ def apply_style():
     :root[data-theme="dark"] .timeline-subject:hover {
         color: var(--ma-gold);
     }
+
+    .detail-dialog-wrap {
+        max-height: 85vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border-radius: 18px;
+    }
+    .detail-header {
+        flex-shrink: 0;
+        background: linear-gradient(135deg, var(--ma-ink), var(--ma-ink-soft));
+        padding: 20px 24px;
+    }
+    .detail-header .detail-subject {
+        color: var(--ma-gold-soft);
+        font-weight: 700;
+        font-size: 1.15rem;
+        line-height: 1.4;
+    }
+    .detail-body-scroll {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        min-height: 0;
+        padding: 16px 20px;
+    }
+    .detail-meta-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px 24px;
+        padding: 10px 16px;
+        background: var(--ma-panel);
+        border-radius: 12px;
+        border: 1px solid var(--ma-line);
+        margin-bottom: 14px;
+    }
+    .detail-meta-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        font-size: 0.85rem;
+        line-height: 1.45;
+        word-break: break-all;
+    }
+    .detail-meta-label {
+        color: var(--ma-text-muted);
+        font-weight: 600;
+        white-space: nowrap;
+        min-width: 46px;
+        flex-shrink: 0;
+    }
+    .detail-meta-value {
+        color: var(--ma-text);
+    }
+    .detail-body-box {
+        background: var(--ma-panel);
+        border: 1px solid var(--ma-line);
+        border-radius: 12px;
+        padding: 16px 18px;
+        font-size: 0.93rem;
+        line-height: 1.7;
+        white-space: pre-wrap;
+        word-break: break-word;
+        color: var(--ma-text);
+        margin-bottom: 14px;
+    }
+    .detail-section-label {
+        color: var(--ma-text-muted);
+        font-weight: 700;
+        font-size: 0.78rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+    }
+    .detail-attachment-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 12px;
+        background: var(--ma-panel);
+        border: 1px solid var(--ma-line);
+        border-radius: 8px;
+        margin-bottom: 4px;
+    }
+    .detail-attachment-name {
+        font-size: 0.85rem;
+        color: var(--ma-text);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .detail-attachment-meta {
+        font-size: 0.75rem;
+        color: var(--ma-text-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+    .detail-ai-section {
+        background: linear-gradient(135deg, rgba(185,155,95,0.08), rgba(138,109,59,0.06));
+        border: 1px solid rgba(185,155,95,0.25);
+        border-radius: 12px;
+        padding: 14px 16px;
+        margin-top: 10px;
+    }
+    .detail-ai-section .detail-ai-summary {
+        font-size: 0.88rem;
+        line-height: 1.55;
+        color: var(--ma-text);
+    }
+    .detail-ai-suggestion {
+        font-size: 0.85rem;
+        color: var(--ma-gold-deep);
+        font-weight: 600;
+        margin-top: 6px;
+    }
+    .detail-footer {
+        flex-shrink: 0;
+        display: flex;
+        justify-content: center;
+        gap: 12px;
+        padding: 14px 20px;
+        border-top: 1px solid var(--ma-line);
+        background: var(--ma-paper);
+    }
     </style>
     """)
 
@@ -576,6 +701,17 @@ def _parse_meeting_dt(meeting_time: str):
         dt = dt.replace(tzinfo=LOCAL_TIMEZONE)
 
     return dt
+
+
+def _format_file_size(size_bytes):
+    """将字节数格式化为人类可读的文件大小字符串。"""
+    if not size_bytes:
+        return ""
+    for unit in ("B", "KB", "MB", "GB"):
+        if size_bytes < 1024:
+            return f"{size_bytes:.0f} {unit}" if unit == "B" else f"{size_bytes:.1f} {unit}"
+        size_bytes /= 1024
+    return f"{size_bytes:.1f} TB"
 
 
 def _split_meetings(rows):
@@ -757,7 +893,7 @@ async def home_page():
         # 左侧：仪表盘主内容区
         with ui.column().classes("flex-1 h-full p-4 overflow-auto"):
             ui.label("今日邮件简报").classes("text-2xl gold-title")
-            ui.label("领导每日概览").classes("text-sm text-gray-500 mb-3")
+            ui.label("完全离线、安全、智能的邮件系统").classes("text-sm text-gray-500 mb-3")
 
             # 统计卡片行
             with ui.row().classes("w-full gap-3"):
@@ -1221,6 +1357,9 @@ def index_page(request: Request):
         except RuntimeError:
             pass
 
+    # 单击/双击防抖：单击→回复面板，双击→详情弹窗
+    _click_pending = {}
+
     def render_email_list():
         """重新渲染邮件列表（根据当前筛选条件）。"""
         mail_area.clear()
@@ -1241,11 +1380,33 @@ def index_page(request: Request):
 
         with mail_area:
             for row in rows:
-                with ui.card().classes(mail_card_classes(row, clickable=True)).on(
-                    "click",
-                    lambda r=row: open_reply(r),
-                    args=[],
-                ):
+                card_widget = ui.card().classes(mail_card_classes(row, clickable=True))
+
+                def _debounced_click(r=row):
+                    rid = r["id"]
+                    if rid in _click_pending:
+                        _click_pending[rid].cancel()
+                        del _click_pending[rid]
+                        return
+                    task = asyncio.ensure_future(_wait_then_reply(r, rid))
+                    _click_pending[rid] = task
+
+                async def _wait_then_reply(r, rid):
+                    await asyncio.sleep(0.25)
+                    _click_pending.pop(rid, None)
+                    open_reply(r)
+
+                def _on_dblclick(r=row):
+                    rid = r["id"]
+                    task = _click_pending.pop(rid, None)
+                    if task:
+                        task.cancel()
+                    open_email_detail(r)
+
+                card_widget.on("click", lambda r=row: _debounced_click(r), args=[])
+                card_widget.on("dblclick", lambda r=row: _on_dblclick(r), args=[])
+
+                with card_widget:
                     with ui.row().classes("items-center justify-between w-full gap-2 no-wrap"):
                         ui.label(row["subject"] or "无主题").classes(
                             mail_subject_classes(row)
@@ -1305,18 +1466,176 @@ def index_page(request: Request):
         render_meetings()
         render_email_list()
 
-    # 会议编辑对话框
-    with ui.dialog() as edit_meeting_dialog, ui.card().classes("panel w-[420px] p-4"):
-        ui.label("编辑会议信息").classes("text-lg gold-title mb-3")
-        edit_meeting_time = ui.input(
-            "会议时间", placeholder="ISO 格式或自然语言"
-        ).props("outlined").classes("w-full")
-        edit_meeting_location = ui.input(
-            "会议地点", placeholder="会议室、链接等"
-        ).props("outlined").classes("w-full")
-        with ui.row().classes("justify-end w-full mt-3"):
-            ui.button("取消", on_click=edit_meeting_dialog.close).props("flat")
-            ui.button("保存", on_click=save_meeting_edit)
+    # 邮件详情弹窗对话框
+    detail_dlg_toggle_btn = [None]
+    detail_dlg_toggle_tt = [None]
+
+    with ui.dialog() as detail_dialog, ui.card().classes("panel w-[680px] max-w-[95vw] p-0"):
+        with ui.column().classes("w-full detail-dialog-wrap"):
+            # 顶栏：全宽暗色标题区
+            with ui.column().classes("detail-header w-full"):
+                detail_dlg_subject = ui.label("").classes("detail-subject")
+                with ui.row().classes("items-center gap-2 mt-2"):
+                    detail_dlg_category = ui.badge("").classes("elegant-badge category-badge")
+                    detail_dlg_priority = ui.badge("").classes("elegant-badge")
+
+            # 中部：可滚动正文区
+            with ui.column().classes("detail-body-scroll w-full"):
+                with ui.column().classes("detail-meta-grid"):
+                    with ui.row().classes("detail-meta-item"):
+                        ui.label("发件人").classes("detail-meta-label")
+                        detail_dlg_sender = ui.label("").classes("detail-meta-value")
+                    with ui.row().classes("detail-meta-item"):
+                        ui.label("时间").classes("detail-meta-label")
+                        detail_dlg_time = ui.label("").classes("detail-meta-value")
+                    with ui.row().classes("detail-meta-item"):
+                        ui.label("收件人").classes("detail-meta-label")
+                        detail_dlg_recipient = ui.label("").classes("detail-meta-value")
+                    with ui.row().classes("detail-meta-item"):
+                        ui.label("抄送").classes("detail-meta-label")
+                        detail_dlg_cc = ui.label("").classes("detail-meta-value")
+
+                ui.label("邮件正文").classes("detail-section-label")
+                detail_dlg_body = ui.label("").classes("detail-body-box")
+
+                with ui.column().classes("detail-ai-section") as detail_dlg_ai_wrap:
+                    ui.label("AI 分析").classes("detail-section-label")
+                    detail_dlg_summary = ui.label("").classes("detail-ai-summary")
+                    detail_dlg_suggestion = ui.label("").classes("detail-ai-suggestion")
+                    detail_dlg_meeting = ui.label("").classes("text-sm text-amber-800 mt-1")
+                    detail_dlg_meeting.set_visibility(False)
+
+                ui.label("附件").classes("detail-section-label")
+                detail_dlg_attachments = ui.column().classes("w-full")
+
+            # 底栏：固定操作按钮区
+            with ui.row().classes("detail-footer w-full"):
+                ui.button("回复", icon="reply", on_click=lambda: _close_detail_open_reply()).props("flat")
+                detail_dlg_toggle_btn[0] = ui.button("标为已读", icon="done", on_click=lambda: _detail_toggle_read()).props("flat")
+                with detail_dlg_toggle_btn[0]:
+                    detail_dlg_toggle_tt[0] = ui.tooltip("标为已读")
+                ui.button("AI 分析", icon="auto_awesome", on_click=lambda: _detail_analyze()).props("flat").classes("ai-analysis-button")
+                ui.button("删除", icon="delete", color="negative", on_click=lambda: _detail_delete()).props("flat")
+
+    detail_dlg_row = {"value": None}
+
+    def _populate_detail(row):
+        """填充邮件详情弹窗的各项数据。"""
+        detail_dlg_row["value"] = row
+        detail_dlg_subject.text = row["subject"] or "无主题"
+        # 分类 & 优先级标签
+        category = row.get("category") or "未分类"
+        detail_dlg_category.text = category
+        detail_dlg_category.set_visibility(True)
+        priority = row.get("priority") or ""
+        if priority:
+            detail_dlg_priority.text = priority
+            colors = {"高": "red", "中": "yellow", "低": "green"}
+            detail_dlg_priority.props(f"color={colors.get(priority, 'grey')}")
+            detail_dlg_priority.set_visibility(True)
+        else:
+            detail_dlg_priority.set_visibility(False)
+
+        detail_dlg_sender.text = row.get("sender") or "未知"
+        detail_dlg_time.text = format_email_time(row.get("received_at")) or "未知"
+        detail_dlg_recipient.text = row.get("recipient") or "—"
+        detail_dlg_cc.text = row.get("cc") or "—"
+        detail_dlg_body.text = row.get("body") or "无正文"
+
+        # 附件
+        detail_dlg_attachments.clear()
+        attachments = list_email_attachments(row["id"])
+        with detail_dlg_attachments:
+            if attachments:
+                for att in attachments:
+                    url = f"/api/emails/{row['id']}/attachments/{att['id']}"
+                    with ui.row().classes("detail-attachment-row"):
+                        ui.label(att["filename"]).classes("detail-attachment-name")
+                        with ui.row().classes("items-center gap-2 no-wrap shrink-0"):
+                            ui.label(_format_file_size(att.get("size"))).classes("detail-attachment-meta")
+                            ui.button(icon="download", on_click=lambda u=url: ui.navigate.to(u)).props(f'flat dense round size=xs href="{url}"')
+            else:
+                ui.label("无附件").classes("text-xs text-gray-500")
+
+        # AI 分析
+        summary = row.get("summary") or ""
+        if summary:
+            detail_dlg_summary.text = f"摘要：{summary}"
+            detail_dlg_summary.set_visibility(True)
+        else:
+            detail_dlg_summary.set_visibility(False)
+
+        suggestion = row.get("suggested_action") or ""
+        if suggestion:
+            detail_dlg_suggestion.text = f"建议操作：{suggestion}"
+            detail_dlg_suggestion.set_visibility(True)
+        else:
+            detail_dlg_suggestion.set_visibility(False)
+
+        if row.get("meeting_time"):
+            meeting_info = f"会议时间：{row['meeting_time']}"
+            if row.get("meeting_location"):
+                meeting_info += f" · 地点：{row['meeting_location']}"
+            detail_dlg_meeting.text = meeting_info
+            detail_dlg_meeting.set_visibility(True)
+        else:
+            detail_dlg_meeting.set_visibility(False)
+
+        has_ai = bool(summary or suggestion or row.get("meeting_time"))
+        detail_dlg_ai_wrap.set_visibility(has_ai)
+
+        # 更新已读按钮
+        is_read = row.get("is_read")
+        btn = detail_dlg_toggle_btn[0]
+        tt = detail_dlg_toggle_tt[0]
+        if btn:
+            btn.props(remove="done mark_email_unread")
+            btn.props(add="mark_email_unread" if is_read else "done")
+            btn.set_text("标为未读" if is_read else "标为已读")
+        if tt:
+            tt.text = "标为未读" if is_read else "标为已读"
+
+    def _close_detail_open_reply():
+        """关闭弹窗并打开右侧回复面板。"""
+        row = detail_dlg_row["value"]
+        detail_dialog.close()
+        if row:
+            open_reply(row)
+
+    def _detail_toggle_read():
+        """弹窗内切换已读/未读。"""
+        row = detail_dlg_row["value"]
+        if not row:
+            return
+        update_email_status(row["id"], is_read=0 if row.get("is_read") else 1)
+        row["is_read"] = 0 if row.get("is_read") else 1
+        new_row = get_email(row["id"])
+        if new_row:
+            detail_dlg_row["value"] = new_row
+            _populate_detail(new_row)
+        update_sidebar_state()
+        render_email_list()
+
+    async def _detail_analyze():
+        """弹窗内触发 AI 分析。"""
+        row = detail_dlg_row["value"]
+        if row:
+            await analyze_mail(row)
+            new_row = get_email(row["id"])
+            if new_row:
+                _populate_detail(new_row)
+
+    def _detail_delete():
+        """弹窗内删除邮件。"""
+        row = detail_dlg_row["value"]
+        if row:
+            detail_dialog.close()
+            delete_mail(row)
+
+    def open_email_detail(row):
+        """打开邮件详情弹窗。"""
+        _populate_detail(row)
+        detail_dialog.open()
 
     def render_meetings():
         """重新渲染所有会议时间线。"""

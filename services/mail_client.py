@@ -227,6 +227,8 @@ def _parse_email_record(uid, raw):
     return {
         "uid": uid,
         "sender": decode_text(msg.get("From")),
+        "recipient": decode_text(msg.get("To")),
+        "cc": decode_text(msg.get("Cc")),
         "subject": decode_text(msg.get("Subject")),
         "received_at": msg.get("Date", ""),
         "body": combine_body_and_attachments(body, attachment_texts),
@@ -283,6 +285,8 @@ def sync_emails(limit=20):
         insert_email({
             "uid": record["uid"],
             "sender": record["sender"],
+            "recipient": record.get("recipient", ""),
+            "cc": record.get("cc", ""),
             "subject": record["subject"],
             "body": record["body"],
             "received_at": record["received_at"],
